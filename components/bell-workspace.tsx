@@ -10,9 +10,11 @@ import { BrowserPreview } from "./workspace/browser-preview";
 export default function BellWorkspace({
   sessionId,
   demoUrl,
+  priceLine,
 }: {
   sessionId?: string;
   demoUrl: string;
+  priceLine?: string;
 }) {
   const conversation = useBellConversation(sessionId);
   return (
@@ -47,6 +49,15 @@ export default function BellWorkspace({
                 busy={conversation.busy}
               />
             </PhoneShell>
+            {priceLine && (
+              <p className="mt-4 text-sm leading-6 text-text-secondary">
+                <a href={`sms:${priceLine}`} className="underline">
+                  Text Bell at {priceLine}
+                </a>{" "}
+                with a product link or name and a target price. Try “Text me when
+                Sony WH-1000XM5 headphones drop below £250.”
+              </p>
+            )}
           </div>
           <div className="min-w-0 lg:pt-1">
             <p className="mb-5 max-w-lg text-sm leading-6 text-text-secondary">
