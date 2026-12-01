@@ -5,7 +5,7 @@ import reminders from "../agent/schedules/reminders";
 import * as notionOAuth from "../server/notion/oauth";
 import agent from "../agent/agent";
 import type { AgentDefinition } from "eve";
-// @ts-expect-error Eve 1.1 does not publish declarations for its internal dispatcher.
+// @ts-expect-error Eve does not publish declarations for its internal dispatcher.
 import { ScheduleDispatcher } from "../node_modules/eve/dist/src/channel/schedule.js";
 import type { ChannelAdapter, ChannelAdapterContext } from "../node_modules/eve/dist/src/channel/adapter.js";
 import type { DispatchContinuationInput, RunInput, SessionSendCommandResult } from "../node_modules/eve/dist/src/channel/types.js";
@@ -43,7 +43,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 it.each([
-  ["morning", false], ["morning", true], ["reminders", false],
+  ["morning", false], ["morning", true], ["reminders", false], ["reminders", true],
 ])("delivers %s through Eve and Linq (active interactive session: %s)", async (kind, existingSession) => {
   const createSession = vi.fn<(input: RunInput) => Promise<{ sessionId: string }>>()
     .mockImplementation(async () => {
@@ -114,7 +114,10 @@ it("limits unattended turns to read-only tools without changing interactive appr
   for (const toolName of ["notion__notion-search", "no_reply", "web_search"])
     expect(await approval({ session: { schedule: scheduled }, toolName } as ApprovalContext)).toBeUndefined();
 
-  for (const toolName of ["watch_create", "schedule__reminders__create", "run", "link__checkout", "notion__notion-update-page"]) {
+  for (const toolName of [
+    "watch_create", "watch_price", "poppy_connect", "poppy_read", "schedule__reminders__create",
+    "run", "link__checkout", "notion__notion-update-page",
+  ]) {
     expect(await approval({ session: { schedule: scheduled }, toolName } as ApprovalContext)).toMatchObject({ type: "denied" });
     expect(await approval({ session: {}, toolName } as ApprovalContext)).toBeUndefined();
   }

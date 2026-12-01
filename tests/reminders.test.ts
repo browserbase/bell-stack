@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScheduleScopeContext } from "eve/experimental/schedules";
-import { inMemoryScheduleProvider } from "eve/experimental/schedules/testing";
+import type { ScheduleScopeContext } from "eve/schedules";
+import { inMemoryScheduleProvider } from "eve/schedules/testing";
 import reminders from "../agent/schedules/reminders";
 import linq from "../agent/channels/linq";
 import { createScheduleCollectionClient } from "../node_modules/eve/dist/src/runtime/schedules/collection-client.js";

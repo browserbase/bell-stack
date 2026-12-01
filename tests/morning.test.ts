@@ -140,4 +140,10 @@ describe("Fixed morning schedule", () => {
     expect((await run()).send).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it("skips chat discovery when a sender allowlist entry is invalid", async () => {
+    vi.stubEnv("BELL_LINQ_ALLOWED_SENDERS", `${sender},invalid`);
+    expect((await run()).send).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

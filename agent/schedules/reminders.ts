@@ -1,4 +1,4 @@
-import { defineDynamicSchedules } from "eve/experimental/schedules";
+import { defineDynamicSchedules } from "eve/schedules";
 import { z } from "zod";
 import linq from "../channels/linq";
 import { localTimezone } from "../lib/linq";

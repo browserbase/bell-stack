@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { allowed } from "./monitors/config";
+import { configuredLinq } from "./monitors/config";
 import { request } from "./monitors/provider";
 
 const handleSchema = z.object({
@@ -16,8 +16,9 @@ const chatsSchema = z.object({
 
 export async function privateLinqRecipients() {
   const key = process.env.LINQ_API_KEY?.trim();
-  const line = process.env.BELL_LINQ_PHONE_NUMBER?.trim();
-  if (!key || !line || !process.env.BELL_LINQ_ALLOWED_SENDERS?.trim()) return [];
+  const config = configuredLinq();
+  if (!key || !config) return [];
+  const { line, senders } = config;
   const recipients = [];
   const seen = new Set<string>();
   const cursors = new Set<string>();
@@ -29,9 +30,8 @@ export async function privateLinqRecipients() {
       const handles = chat.handles.filter(handle => !handle.left_at && (!handle.status || handle.status === "active"));
       if (handles.length !== 2 || !handles.some(handle => handle.handle === line && handle.is_me !== false)) continue;
       const sender = handles.find(handle => handle.handle !== line && handle.is_me !== true);
-      if (!sender || seen.has(sender.id)) continue;
+      if (!sender || !senders.includes(sender.handle) || seen.has(sender.id)) continue;
       const destination = { chat: chat.id, sender: sender.handle, line };
-      if (!allowed(destination)) continue;
       seen.add(sender.id);
       recipients.push({ destination, principalId: `linq:${sender.id}`, subject: sender.id });
     }
