@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { linqSignIn } from "./helpers/linq-sign-in";
 import linq from "../agent/channels/linq";
+import { digest } from "../server/shopping/config";
 import { ContextContainer, contextStorage } from "../node_modules/eve/dist/src/context/container.js";
 import { SessionKey } from "../node_modules/eve/dist/src/context/keys.js";
 import type { ChannelAdapter } from "../node_modules/eve/dist/src/channel/adapter.js";
@@ -77,6 +78,7 @@ async function deliver(event: ReturnType<typeof message>, options: { tamper?: bo
   const response = await route.handler(request, {
     from, resolveSession: unsupported, attachSession: unsupported, to: unsupported,
     describe: unsupported, listSkillFiles: unsupported, readSkill: unsupported, invokeTool: unsupported,
+    experimental: { subscriptions: { emit: unsupported } },
     params: {}, requestIp: null, waitUntil: (task) => { tasks.push(task); },
   });
   if (!(response instanceof Response)) throw new Error("Expected an HTTP webhook response.");
@@ -93,10 +95,24 @@ describe("Bell's signed Linq webhook", () => {
     expect(dispatch).toHaveBeenCalledOnce();
     expect(dispatch).toHaveBeenCalledWith(event.data.parts[0].value, expect.objectContaining({
       context: [expect.stringContaining("Bell's private Linq")],
-      auth: expect.objectContaining({ principalId: "linq:sender-handle-id", principalType: "user", attributes: expect.objectContaining({ bell_watch_chat: event.data.chat.id, bell_watch_sender: senderNumber, bell_watch_line: receivingNumber }) }),
+      auth: expect.objectContaining({ principalId: "linq:sender-handle-id", principalType: "user", attributes: expect.objectContaining({ bell_watch_chat: event.data.chat.id, bell_watch_sender: senderNumber, bell_watch_line: receivingNumber, bell_linq_message: event.data.id, bell_linq_sent_at: event.data.sent_at }) }),
       state: { thread: expect.objectContaining({ isDM: true }) },
     }));
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("binds a price-watch request to the text and product link delivered together", async () => {
+    const event = message();
+    const request = "Tell me when this drops below $100";
+    const link = "https://example.com/product";
+    event.data.parts = [{ type: "text", value: request }, { type: "link", value: link }];
+    const { dispatch } = await deliver(event);
+    const text = `${request}\n${link}`;
+    expect(dispatch).toHaveBeenCalledWith(text, expect.objectContaining({
+      auth: expect.objectContaining({ attributes: expect.objectContaining({
+        bell_linq_message: event.data.id, bell_linq_text_hash: digest(text),
+      }) }),
+    }));
   });
 
   it("keeps follow-ups on the same Eve channel address with steer enabled", async () => {
