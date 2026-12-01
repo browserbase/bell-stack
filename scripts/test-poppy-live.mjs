@@ -1,6 +1,7 @@
 import assert, { AssertionError } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Client } from "eve/client";
+import { Client, ClientError } from "eve/client";
+import { calls, emptySessionView, foldEvents, turns } from "eve/events";
 
 assert.ok(process.env.BELL_LIVE_POPPY === "1", "Set BELL_LIVE_POPPY=1 to run the live Poppy test.");
 assert.ok(process.env.BELL_TEST_ORIGIN, "Set BELL_TEST_ORIGIN to the running loopback Bell production server.");
@@ -58,20 +59,7 @@ function failureCategory(data) {
   if (/rate_limit_exceeded|rate limit|too many requests/i.test(text)) return "provider_rate_limited";
   return "unclassified";
 }
-function eventDiagnostics(events) {
-  const actions = events.filter(event => event.type === "action.result").map(event => {
-    const result = event.data?.result;
-    return {
-      kind: diagnosticName(result?.kind), tool: diagnosticName(result?.toolName),
-      status: diagnosticName(event.data?.status), isError: result?.isError === true,
-      runtimeError: diagnosticName(event.data?.error?.code), providerError: diagnosticName(result?.output?.error),
-    };
-  });
-  const failures = events.filter(event => ["step.failed", "turn.failed", "session.failed"].includes(event.type))
-    .map(event => ({ event: event.type, code: diagnosticName(event.data?.code), category: failureCategory(event.data) }));
-  return { actionCount: actions.length, actions, failures };
-}
-const client = new Client({ host: origin.origin, headers: { authorization }, redirect: "error" });
+const client = new Client({ baseUrl: origin.origin, headers: { authorization }, redirect: "error" });
 const marker = `poppy-live-${randomUUID()}`;
 const checkInDate = new Date();
 checkInDate.setUTCDate(checkInDate.getUTCDate() + 7);
@@ -97,7 +85,7 @@ try {
   ({ session } = await client.sessions.create({ signal: AbortSignal.timeout(30_000) }));
   stage = "bounded Poppy conversation";
   const signal = AbortSignal.timeout(180_000);
-  const response = await session.send(
+  const delivery = await session.send(
     `Bounded live integration test of a public DEMO hotel provider. Use exactly four tool calls, in this order: `
     + `poppy_discover for https://stays.papsandbox.com, poppy_api for its advertised MCP API, `
     + `poppy_read for availability with check_in "${checkIn}" and check_out "${checkOut}", then poppy_read for rates `
@@ -110,30 +98,33 @@ try {
     + `Cite the exact resource URL returned by poppy_read. End with marker ${marker}.`,
     { signal },
   );
-  let deadline;
-  const result = await Promise.race([
-    response.result(),
-    new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("Poppy live conversation timed out")), 180_000); }),
-  ]).finally(() => clearTimeout(deadline));
+  const result = await delivery.result({ signal });
   stage = "conversation result validation";
   diagnostics.resultStatus = diagnosticName(result.status);
-  diagnostics.turn = eventDiagnostics(result.events);
   assertNoSecrets(result);
-  assert.ok(result.status === "waiting", "The live Poppy conversation must complete successfully.");
-  stage = "tool trace validation";
   const snapshot = await session.snapshot({ signal: AbortSignal.timeout(10_000) });
-  diagnostics.snapshot = eventDiagnostics(snapshot.events);
   assertNoSecrets(snapshot);
-  const calls = snapshot.events.filter(event => event.type === "action.result").map(event => event.data?.result);
-  assert.ok(calls.length === 4, "The test must execute exactly four tools.");
-  assert.ok(calls.map(call => call?.toolName).join(",") === "poppy_discover,poppy_api,poppy_read,poppy_read",
+  const view = foldEvents(emptySessionView(), snapshot.events);
+  const toolCalls = calls(view, { kind: "tool" });
+  diagnostics.actions = toolCalls.map(call => ({
+    tool: diagnosticName(call.name), status: diagnosticName(call.outcome),
+    runtimeError: diagnosticName(call.error?.code), providerError: diagnosticName(call.output?.error),
+  }));
+  diagnostics.failures = turns(view).filter(turn => turn.error).map(turn => ({
+    code: diagnosticName(turn.error.code), category: failureCategory(turn.error),
+  }));
+  assert.ok(result.status === "completed", "The live Poppy conversation must complete successfully.");
+  stage = "tool trace validation";
+  assert.ok(toolCalls.length === 4, "The test must execute exactly four tools.");
+  assert.ok(toolCalls.map(call => call.name).join(",") === "poppy_discover,poppy_api,poppy_read,poppy_read",
     "The trace must contain only discovery, API description, availability, and rates, in order.");
-  assert.ok(calls.every(call => !call.isError && call.output && !call.output.error), "Every Poppy tool must return a successful result.");
+  assert.ok(toolCalls.every(call => call.outcome === "completed" && call.output && !call.output.error),
+    "Every Poppy tool must return a successful result.");
   stage = "provider evidence validation";
-  assert.ok(calls[0].output.domain === "stays.papsandbox.com", "Discovery must identify the requested demo provider.");
-  assert.ok(calls[1].output.type === "mcp" && ["availability", "rates"].every(name => calls[1].output.operations?.some(operation => operation.id === name)),
+  assert.ok(toolCalls[0].output.domain === "stays.papsandbox.com", "Discovery must identify the requested demo provider.");
+  assert.ok(toolCalls[1].output.type === "mcp" && ["availability", "rates"].every(name => toolCalls[1].output.operations?.some(operation => operation.id === name)),
     "Live MCP discovery must advertise the requested read operations.");
-  const availability = calls[2].output, rates = calls[3].output;
+  const availability = toolCalls[2].output, rates = toolCalls[3].output;
   assert.ok(availability.operation === "availability" && rates.operation === "rates" && availability.data && rates.data,
     "Availability and rates must return data from their advertised operations.");
   assert.ok(!availability.truncated && !rates.truncated, "The live demo evidence must fit without truncation.");
@@ -152,7 +143,7 @@ try {
   assert.ok(typeof rates.resource === "string" && availability.resource === rates.resource
     && new URL(rates.resource).origin === "https://stays.papsandbox.com", "Both reads must identify the demo provider's resource URL.");
   stage = "answer evidence validation";
-  const answer = result.message ?? "";
+  const answer = result.reply ?? "";
   assert.ok(answer.includes(rates.resource), "The final answer must cite the exact resource URL returned by the reads.");
   assert.ok(answer.toLowerCase().includes(room.name.toLowerCase()) && answer.includes(rates.data.currency), "The answer must identify the observed room and currency.");
   const reportedNumbers = [...answer.matchAll(/\b\d+(?:,\d{3})*(?:\.\d+)?\b/g)]
@@ -163,7 +154,7 @@ try {
   assert.ok(answer.includes(checkIn) && answer.includes(checkOut), "The answer must include the requested future dates.");
   assert.ok(answer.includes(marker), "The final answer must include this test's verification marker.");
   report = { passed: true, testedAt: new Date().toISOString(), origin: origin.origin, clientId,
-    toolCalls: calls.map(call => call.toolName), source: rates.resource,
+    toolCalls: toolCalls.map(call => call.name), source: rates.resource,
     evidence: { provider: "public demo/sandbox", checkIn, checkOut, nights: 2, room: room.name,
       rate: reportedRate.name, rawTotal: reportedRate.price.total, currency: rates.data.currency },
     answer: answer.replace(marker, "").trim(),
@@ -173,17 +164,14 @@ try {
 } finally {
   if (session) {
     try {
-      const reset = await session.reset({ reason: "Completed Poppy live regression", signal: AbortSignal.timeout(20_000) });
-      assert.ok(reset.status === "reset", "Poppy live test session reset must succeed.");
-      const deadline = Date.now() + 20_000;
-      for (;;) {
-        const snapshot = await session.snapshot({ signal: AbortSignal.timeout(5_000) });
-        if (!diagnostics.snapshot) diagnostics.snapshot = eventDiagnostics(snapshot.events);
-        assertNoSecrets(snapshot);
-        assert.ok(!snapshot.events.some(event => event.type === "session.failed"), "Poppy test session retirement must not fail.");
-        if (snapshot.events.some(event => event.type === "session.completed")) break;
-        assert.ok(Date.now() < deadline, "Poppy test session retirement timed out.");
-        await new Promise(resolve => setTimeout(resolve, 250));
+      const signal = AbortSignal.timeout(20_000);
+      const end = await session.end({ reason: "Completed Poppy live regression", signal });
+      try {
+        const result = await end.result({ signal });
+        assertNoSecrets(result);
+        assert.ok(result.sessionEnded && result.status !== "failed", "Poppy test session retirement must succeed.");
+      } catch (error) {
+        if (!ClientError.is(error) || error.code !== "session_expired") throw error;
       }
     } catch (error) {
       failure = [failure, safeMessage(error, "session cleanup")].filter(Boolean).join("\n");
@@ -194,5 +182,5 @@ if (failure) {
   console.error(JSON.stringify({ passed: false, stage, failure, diagnostics }, null, 2));
   process.exitCode = 1;
 } else {
-  console.log(JSON.stringify({ ...report, cleanup: "session reset and completion confirmed" }, null, 2));
+  console.log(JSON.stringify({ ...report, cleanup: "session retirement confirmed" }, null, 2));
 }
