@@ -1,4 +1,6 @@
-import { linqBrowserEvents, requiredEnvironmentValue } from "../lib/linq";
+import { linqBrowserEvents, localTimezone, requiredEnvironmentValue } from "../lib/linq";
+import type { Channel, InferChannelMetadata } from "eve/channels";
+import type { ChatSdkChannelState, ChatSdkReceiveTarget } from "eve/channels/chat-sdk";
 import { defaultLinqAuth, linqChannel, type LinqChannelConfig } from "eve/channels/linq";
 import { z } from "zod";
 import { allowed } from "../../server/monitors/config";
@@ -36,7 +38,7 @@ export function isAllowedBellMessage(message: IncomingMessage): boolean {
   return !!messageDestination(message);
 }
 
-export default linqChannel({
+const linq = linqChannel({
   events: linqBrowserEvents,
   userName: "Bell",
   credentials: {
@@ -53,16 +55,37 @@ export default linqChannel({
       bell_linq_text_hash: digest(message.text.trim()),
       ...(signed.data.sent_at ? { bell_linq_sent_at: signed.data.sent_at } : {}),
     } : {};
+    const timezone = localTimezone();
     const baseAuth = defaultLinqAuth(message);
-    const auth = { ...baseAuth, attributes: { ...baseAuth.attributes, ...signedAttributes,
+    const auth = { ...baseAuth, attributes: { ...baseAuth.attributes, ...signedAttributes, bell_timezone: timezone,
       bell_watch_chat: destination.chat, bell_watch_sender: destination.sender, bell_watch_line: destination.line } };
     return {
       auth,
       context: [
         "This request arrived through Bell's private Linq iMessage or SMS channel. "
         + "Reply concisely in this chat. Use the same browser for follow-up requests. "
-        + "For a human-only step, send the human_handoff tool's link and wait for a reply.",
+        + "For a human-only step, send the human_handoff tool's link and wait for a reply. "
+        + `The default local timezone is ${timezone}; current time is ${new Date().toISOString()}. `
+        + "Use the user's saved timezone preference when available, otherwise this default. Do not ask for their timezone.",
       ],
     };
   },
 });
+
+type BellLinqTarget = ChatSdkReceiveTarget & { morningDate?: string };
+const receive = linq.receive;
+if (!receive) throw new Error("The Eve Linq channel requires a receive handler.");
+
+const channel: Channel<ChatSdkChannelState, BellLinqTarget, InferChannelMetadata<typeof linq>> = {
+  ...linq,
+  receive(input, ctx) {
+    const { morningDate } = input.target;
+    // Eve's address selects a session. The Linq adapter still posts to the real thread ID.
+    return receive(input, morningDate === undefined ? ctx : {
+      ...ctx,
+      from: address => ctx.from(`morning:${morningDate}:${address}`),
+    });
+  },
+};
+
+export default channel;
