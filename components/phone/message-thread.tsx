@@ -6,15 +6,16 @@ import {
   ScrollAreaViewport,
   ScrollAreaScrollToEnd,
 } from "@ui-sdk/react/scroll-area";
-import type { EveMessage, EveMessageInputRequest } from "eve/react";
-import type { InputResponse } from "eve/client";
+import { Button } from "@ui-sdk/react/button";
+import { signInEnding, type Answer, type Interaction } from "eve/events";
+import type { EveMessage } from "eve/react";
 import { ApprovalRequest } from "./approval-request";
 import { Icon } from "../ui/icon";
 
 type Props = {
   messages: readonly EveMessage[];
-  pending: readonly EveMessageInputRequest[];
-  onRespond: (response: InputResponse) => Promise<void>;
+  pending: readonly Pick<Interaction, "interactionId" | "request">[];
+  onRespond: (answer: Answer) => Promise<void>;
   onNewConversation: () => Promise<void>;
   waiting: boolean;
   busy: boolean;
@@ -32,14 +33,23 @@ export function MessageThread({
   error,
   status,
 }: Props) {
-  const visible = messages.filter(
-    (message) =>
-      (message.role === "user" || message.role === "assistant") &&
-      message.parts.some(
-        (part) =>
-          (part.type === "text" && part.text) || part.type === "authorization",
-      ),
-  );
+  const visible = messages.flatMap((message) => {
+    const parts = message.parts.map((part, index) => {
+      if (part.type === "text" && part.text)
+        return (
+          <p key={part.id ?? index} className="whitespace-pre-wrap wrap-anywhere not-first:mt-2">
+            {part.text}
+          </p>
+        );
+
+      const interaction = part.type === "tool" ? part.interaction
+        : part.type === "interaction" ? part : undefined;
+      if (interaction?.request.kind === "sign-in")
+        return <SignInPrompt key={interaction.interactionId} interaction={interaction} />;
+      return null;
+    });
+    return parts.some(Boolean) ? [{ id: message.id, role: message.role, parts }] : [];
+  });
   return (
     <ScrollArea
       stickToEnd
@@ -66,69 +76,7 @@ export function MessageThread({
               }
               className={`message-bubble mt-2 ${message.role === "user" ? "message-outgoing" : "message-incoming"}`}
             >
-              {message.parts.flatMap((part, index) =>
-                part.type === "text" && part.text
-                  ? [
-                      <p
-                        key={index}
-                        className="whitespace-pre-wrap wrap-anywhere not-first:mt-2"
-                      >
-                        {part.text}
-                      </p>,
-                    ]
-                  : part.type === "authorization"
-                    ? [
-                        <section
-                          key={index}
-                          className="connection-prompt"
-                          aria-label={`${part.displayName} connection`}
-                        >
-                          {part.state === "completed" ? (
-                            <p className="flex items-start gap-2">
-                              <Icon
-                                name={
-                                  part.outcome === "authorized" ? "check" : "lock"
-                                }
-                                className="mt-0.5 size-4 shrink-0"
-                              />
-                              <span>
-                                {part.outcome === "authorized"
-                                  ? `${part.displayName} connected.`
-                                  : `${part.displayName} authorization ${part.outcome}.`}
-                              </span>
-                            </p>
-                          ) : (
-                            <>
-                              <p className="flex items-center gap-2 font-semibold">
-                                <Icon name="lock" className="size-4 shrink-0" />
-                                Connect {part.displayName}
-                              </p>
-                              <p className="mt-1 text-[12px] leading-5 text-[#515158]">
-                                {part.description}
-                              </p>
-                              {part.authorization?.url && (
-                                <a
-                                  className="connection-action"
-                                  href={part.authorization.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                >
-                                  Connect {part.displayName}
-                                  <Icon
-                                    name="arrowUpRight"
-                                    className="size-3.5 shrink-0"
-                                  />
-                                  <span className="sr-only">
-                                    , opens in a new tab
-                                  </span>
-                                </a>
-                              )}
-                            </>
-                          )}
-                        </section>,
-                      ]
-                    : [],
-              )}
+              {message.parts}
             </article>
           ))}
           {busy && pending.length === 0 && (
@@ -141,10 +89,10 @@ export function MessageThread({
               <span className="typing-dot" />
             </div>
           )}
-          {pending.map((request) => (
+          {pending.map((interaction) => (
             <ApprovalRequest
-              key={request.requestId}
-              request={request}
+              key={interaction.interactionId}
+              interaction={interaction}
               onRespond={onRespond}
             />
           ))}
@@ -154,14 +102,14 @@ export function MessageThread({
               className="mt-3 rounded-xl bg-red-50 p-3 text-[12px] leading-5 text-error"
             >
               {error}{" "}
-              <button
+              <Button
                 type="button"
-                className="underline disabled:opacity-50"
+                className="inline h-auto border-0 bg-transparent p-0 text-inherit underline disabled:opacity-50"
                 disabled={waiting}
                 onClick={() => void onNewConversation()}
               >
                 Start a fresh conversation
-              </button>
+              </Button>
             </p>
           )}
           <p
@@ -176,5 +124,32 @@ export function MessageThread({
         Latest messages
       </ScrollAreaScrollToEnd>
     </ScrollArea>
+  );
+}
+
+function SignInPrompt({ interaction: { request, outcome } }: { interaction: Interaction }) {
+  const name = request.signIn?.displayName ?? "Account";
+  const url = request.link?.url ?? request.signIn?.url;
+  const ending = outcome && signInEnding(outcome);
+  return (
+    <section className="connection-prompt" aria-label={`${name} connection`}>
+      <p className="flex items-center gap-2 font-semibold">
+        <Icon name={ending === "connected" ? "check" : "lock"} className="size-4 shrink-0" />
+        {ending ? `${name} ${ending}.` : request.prompt}
+      </p>
+      {!ending && (
+        <>
+          {request.signIn?.instructions && <p>{request.signIn.instructions}</p>}
+          {request.signIn?.userCode && <p>{request.signIn.userCode}</p>}
+          {url && (
+            <a className="connection-action" href={url} target="_blank" rel="noopener noreferrer">
+              {request.link?.label ?? `Connect ${name}`}
+              <Icon name="arrowUpRight" className="size-3.5 shrink-0" />
+              <span className="sr-only">, opens in a new tab</span>
+            </a>
+          )}
+        </>
+      )}
+    </section>
   );
 }

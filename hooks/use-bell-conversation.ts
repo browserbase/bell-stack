@@ -3,7 +3,8 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useEveAgent } from "eve/react";
-import { Client, parseInputResponses, type InputResponse } from "eve/client";
+import { Client, ClientError, SessionNotActiveError } from "eve/client";
+import { activeTurn, openInteractions, type Answer } from "eve/events";
 import { browserPreview } from "../app/projection";
 
 export function useBellConversation(sessionId?: string) {
@@ -24,16 +25,11 @@ export function useBellConversation(sessionId?: string) {
         );
     },
   });
-  const busy = agent.status === "submitted" || agent.status === "streaming";
+  const busy = agent.status === "busy";
   const waiting = busy || agent.status === "resuming" || retiring;
-  const pending = agent.data.messages
-    .flatMap((message) => message.parts)
-    .flatMap((part) => {
-      if (part.type !== "dynamic-tool" || part.state !== "approval-requested")
-        return [];
-      const request = part.toolMetadata?.eve?.inputRequest;
-      return request ? [request] : [];
-    });
+  const pending = openInteractions(agent.view).filter(
+    ({ request }) => request.kind !== "sign-in",
+  );
 
   async function send(text: string) {
     const message = text.trim();
@@ -58,12 +54,16 @@ export function useBellConversation(sessionId?: string) {
     setRetiring(true);
     setError("");
     try {
-      const activeSessionId = agent.session?.sessionId ?? sessionId;
-      if (activeSessionId)
-        await new Client({ host: "" }).sessions
-          .attach(activeSessionId)
-          .reset();
-      agent.reset();
+      try {
+        if (agent.session) await agent.end();
+        else if (sessionId)
+          await new Client({ baseUrl: "" }).sessions.attach(sessionId).end();
+      } catch (error) {
+        const inactive = SessionNotActiveError.is(error) && !error.retryable;
+        const expired = ClientError.is(error) && error.code === "session_expired";
+        if (!inactive && !expired) throw error;
+      }
+      agent.newSession();
       setInput("");
       router.push("/");
     } catch {
@@ -73,8 +73,8 @@ export function useBellConversation(sessionId?: string) {
     }
   }
 
-  async function respond(response: InputResponse) {
-    await agent.respond(parseInputResponses([response]));
+  async function respond(answer: Answer) {
+    await agent.respond([answer]);
   }
 
   async function stop() {
@@ -89,9 +89,10 @@ export function useBellConversation(sessionId?: string) {
     input,
     setInput,
     busy,
+    canStop: activeTurn(agent.view) !== undefined,
     waiting,
     pending,
-    messages: agent.data.messages,
+    messages: agent.messages,
     preview: browserPreview(agent.events),
     status: retiring
       ? "Closing conversation"

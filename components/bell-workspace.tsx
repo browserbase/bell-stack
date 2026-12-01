@@ -46,7 +46,7 @@ export default function BellWorkspace({
                 onSend={conversation.send}
                 onStop={conversation.stop}
                 waiting={conversation.waiting}
-                busy={conversation.busy}
+                canStop={conversation.canStop}
               />
             </PhoneShell>
             {priceLine && (

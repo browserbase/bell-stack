@@ -4,21 +4,20 @@ import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import { Input } from "@ui-sdk/react/input";
-import type { EveMessageInputRequest } from "eve/react";
-import type { InputResponse } from "eve/client";
+import type { Answer, Interaction } from "eve/events";
 
 export function ApprovalRequest({
-  request,
+  interaction: { interactionId, request },
   onRespond,
 }: {
-  request: EveMessageInputRequest;
-  onRespond: (response: InputResponse) => Promise<void>;
+  interaction: Pick<Interaction, "interactionId" | "request">;
+  onRespond: (answer: Answer) => Promise<void>;
 }) {
   const [reply, setReply] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  async function respond(response: InputResponse) {
+  async function respond(response: Answer) {
     if (submitting) return;
     setSubmitting(true);
     setError("");
@@ -45,7 +44,7 @@ export function ApprovalRequest({
           <Button
             key={option.id}
             onClick={() =>
-              respond({ requestId: request.requestId, optionId: option.id })
+              respond({ interactionId, optionId: option.id })
             }
             className="approval-option"
             data-danger={option.style === "danger" || undefined}
@@ -61,7 +60,7 @@ export function ApprovalRequest({
             event.preventDefault();
             if (reply.trim())
               void respond({
-                requestId: request.requestId,
+                interactionId,
                 text: reply.trim(),
               });
           }}

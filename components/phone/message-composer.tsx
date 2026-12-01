@@ -10,7 +10,7 @@ type Props = {
   onSend: (message: string) => Promise<void>;
   onStop: () => Promise<void>;
   waiting: boolean;
-  busy: boolean;
+  canStop: boolean;
 };
 
 export function MessageComposer({
@@ -19,7 +19,7 @@ export function MessageComposer({
   onSend,
   onStop,
   waiting,
-  busy,
+  canStop,
 }: Props) {
   return (
     <form
@@ -43,15 +43,17 @@ export function MessageComposer({
           submitShortcut="enter"
           className="min-h-8! w-full resize-none border-0! bg-transparent! px-3! py-1.5! text-[15px]! leading-5! shadow-none! outline-none! max-h-28"
         />
-        {busy ? (
+        {canStop && (
           <Button
+            type="button"
             aria-label="Stop request"
             onClick={onStop}
             className="phone-send bg-[#646469]! text-white"
           >
             <Icon name="stop" className="size-4" fill="currentColor" />
           </Button>
-        ) : (
+        )}
+        {(!waiting || !canStop) && (
           <Button
             type="submit"
             aria-label="Send message"
