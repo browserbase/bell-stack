@@ -11,6 +11,9 @@ requests created in the current sandbox process can be used; a restart cannot re
 Responses marked `test: true` describe a test purchase, never a real charge.
 
 1. Confirm merchant, items, delivery details, currency, and final total including tax and shipping.
+   When `merchant_check` is enabled, call it for the merchant domain first and repeat its `notice` in
+   the confirmation. If it reports `phishingListed: true` or a `lookalike`, say so and create the
+   request only if the operator confirms that merchant again. `not_verified` alone is not a reason to stop.
    Call `link__create_spend_request` with credential type `card` for this browser checkout. Preserve Eve's confirmation
    and Link's separate approval. A draft, callback, or reply saying done does not establish approval.
 2. Show the approval URL and retrieve the same request with `link__retrieve_spend_request`.
